@@ -4,12 +4,19 @@ import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
+
 from clients.image_client import ImageClient
 from config.settings import Settings
 
 from session import ConversationSession
 
 logger = logging.getLogger(__name__)
+
+_MODERATION_FALLBACK = (
+    "An abstract painting commemorating a conversation. Soft geometric shapes, "
+    "warm muted tones, impressionistic style. No text, no people."
+)
 
 
 class Commemorator:
@@ -37,15 +44,12 @@ class Commemorator:
         image_path, metadata_path = self._make_output_paths(session)
 
         logger.info("Generating commemorative image...")
-        urls = await self._image_client.generate(
-            prompt=image_prompt,
-            aspect_ratio="16:9",
-            resolution="1k",
-            n=1,
-        )
+        urls = await self._generate_with_fallback(image_prompt)
 
         if not urls:
-            raise RuntimeError("Image generation returned no results")
+            logger.warning("Image generation returned no results — saving session without image")
+            self._write_sidecar(metadata_path, session=session, narrative=narrative, image_prompt=image_prompt)
+            return metadata_path
 
         await self._image_client.download_and_save(urls[0], image_path)
         logger.info("Image saved to %s", image_path)
@@ -58,6 +62,19 @@ class Commemorator:
         )
 
         return image_path
+
+    async def _generate_with_fallback(self, prompt: str) -> list[str]:
+        """Try the given prompt; on content moderation rejection retry with a safe fallback."""
+        for attempt, p in enumerate([prompt, _MODERATION_FALLBACK], start=1):
+            try:
+                return await self._image_client.generate(p, aspect_ratio="16:9", resolution="1k", n=1)
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code == 400 and "moderation" in e.response.text.lower():
+                    logger.warning("Prompt rejected by content moderation (attempt %d), %s",
+                                   attempt, "retrying with fallback" if attempt == 1 else "giving up")
+                else:
+                    raise
+        return []
 
     def _make_output_paths(self, session: ConversationSession) -> tuple[Path, Path]:
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import httpx
 
 from config.settings import Settings
+
+logger = logging.getLogger(__name__)
 
 
 class ImageClient:
@@ -48,7 +51,9 @@ class ImageClient:
                 },
                 timeout=60.0,
             )
-            response.raise_for_status()
+            if response.is_error:
+                logger.error("Image gen error %s: %s", response.status_code, response.text)
+                response.raise_for_status()
             data = response.json()
             return [item["url"] for item in data.get("data", [])]
 
