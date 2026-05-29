@@ -143,7 +143,7 @@ class VoiceWebSocketClient:
                     continue
 
                 event_type = event.get("type", "unknown")
-                logger.info("EVENT: %s", event_type)
+                logger.debug("EVENT: %s", event_type)
 
                 handlers = self._handlers.get(event_type, [])
                 for handler in handlers:

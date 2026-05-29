@@ -109,6 +109,19 @@ def _register_event_handlers(
         console.print("[dim]processing...[/dim]", end="\r")
         await client.request_response()
 
+    async def on_response_done(event: dict) -> None:
+        # Pull Six's transcript from the completed response object
+        # (fires when audio-only responses complete, where text.done never fires)
+        output = event.get("response", {}).get("output", [])
+        for item in output:
+            if item.get("role") == "assistant":
+                for block in item.get("content", []):
+                    text = block.get("transcript") or block.get("text") or ""
+                    if text.strip() and not any(t.text == text.strip() for t in session.turns):
+                        session.append_assistant_turn(text.strip())
+                        _refresh_display()
+                        wrap_detector.check_transcript()
+
     async def on_error(event: dict) -> None:
         err = event.get("error", {})
         console.print(f"[red]API error:[/red] {err.get('message', 'unknown')}")
@@ -117,17 +130,13 @@ def _register_event_handlers(
         logging.getLogger(__name__).debug("EVENT: %s", event.get("type"))
 
     client.on("session.created", on_session_created)
-    client.on("response.output_audio.delta", on_audio_delta)  # xAI event name
-    client.on("response.audio.delta", on_audio_delta)         # fallback
-    client.on("response.text.delta", on_text_delta)
-    client.on("response.output_text.delta", on_text_delta)    # xAI event name
-    client.on("response.text.done", on_text_done)
-    client.on("response.output_text.done", on_text_done)      # xAI event name
-    client.on("conversation.item.created", on_item_created)
-    client.on("conversation.item.added", on_item_created)     # xAI event name
-    client.on("conversation.item.input_audio_transcription.completed", on_transcription_done)
+    client.on("response.output_audio.delta", on_audio_delta)
+    client.on("response.output_audio_transcript.delta", on_text_delta)   # Six's live transcript
+    client.on("response.output_audio_transcript.done", on_text_done)     # Six's final transcript
+    client.on("conversation.item.input_audio_transcription.completed", on_transcription_done)  # user final
     client.on("input_audio_buffer.speech_started", on_speech_started)
     client.on("input_audio_buffer.speech_stopped", on_speech_stopped)
+    client.on("response.done", on_response_done)
     client.on("error", on_error)
 
 
